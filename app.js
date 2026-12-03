@@ -1,6 +1,8 @@
 (() => {
 "use strict";
 const $ = id => document.getElementById(id);
+// embedded in another site's frame → possible clickjacking; meta CSP can't set frame-ancestors on GitHub Pages
+const FRAMED = (()=>{ try{ return window.top!==window.self; }catch(e){ return true; } })();
 const C = {fg:"#e7eef4",dim:"#7d91a3",accent:"#5ec4ff",ok:"#38d996",warn:"#ffb020",crit:"#ff4d4f"};
 const hex2 = n => n.toString(16).toUpperCase().padStart(2,"0");
 const hex = s => (s||"").replace(/[^0-9A-Fa-f]/g,"").toUpperCase();
@@ -375,9 +377,16 @@ function render(){
   renderMon();
   INFO.forEach((r,i)=>{ const sup=r.pid==="VIN"||isSup(r.pid); show($("inf"+i),sup); if(sup) $("inf"+i+"v").textContent=r.v()??"--"; });
 
+  // clearing DTCs: only when connected, stationary and not framed
+  const moving=(S.speed||0)>0;
+  $("btnClr").disabled = !connected || moving || FRAMED;
+  $("btnClr").title = moving ? "行駛中不能清除故障碼，請停車熄火後再操作" : "";
+  if(moving) $("clrConfirm").hidden=true;
+
   // alert strip
   const box=$("alerts");
-  if(mode==="off") box.innerHTML=`<span class="chip info">插上 OBD 接頭並發動引擎，再按「連接 OBD」；或先用示範模式查看畫面</span>`;
+  if(FRAMED) box.innerHTML=`<span class="chip warn">這個頁面被嵌入在其他網站裡，已停用連線與清除故障碼。請直接開啟面板網址。</span>`;
+  else if(mode==="off") box.innerHTML=`<span class="chip info">插上 OBD 接頭並發動引擎，再按「連接 OBD」；或先用示範模式查看畫面</span>`;
   else if(!alerts.length) box.innerHTML=`<span class="chip ok">車況正常</span>`;
   else box.innerHTML=alerts.slice(0,5).map(([l,t])=>`<span class="chip ${l}">${t}</span>`).join("");
 }
@@ -416,7 +425,8 @@ function setMode(m,txt){
   $("btnConn").textContent = m==="on"||m==="busy" ? "中斷連線" : "連接 OBD";
   $("btnDemo").textContent = m==="demo" ? "停止示範" : "示範模式";
   const live = m==="on"||m==="demo";
-  $("btnDtc").disabled = $("btnClr").disabled = $("btnInfo").disabled = !live;
+  $("btnDtc").disabled = $("btnInfo").disabled = !live;
+  $("btnConn").disabled = FRAMED;
   $("car").disabled = $("tport").disabled = m==="on"||m==="busy";
   render();
 }
@@ -572,6 +582,7 @@ function buildLists(){
 }
 
 async function connect(){
+  if(FRAMED){ log("頁面被嵌入其他網站，拒絕連線"); return; }
   if(!CAN.ble && !CAN.serial){ setMode("off","瀏覽器不支援藍牙"); log("此瀏覽器沒有 Web Bluetooth 也沒有 Web Serial：請用 Android Chrome / Edge、電腦版 Chrome，或 iOS 的 Bluefy（僅 BLE）"); return; }
   stopDemo(); resetState(); SUP=null; dtcState=null; showDtc(); setMode("busy");
   elm = tport==="serial" ? new ElmSerial() : new ElmBle();
@@ -666,6 +677,7 @@ $("btnClr").onclick=()=>{ $("clrConfirm").hidden=false; };
 $("clrNo").onclick=()=>{ $("clrConfirm").hidden=true; };
 $("clrYes").onclick=async()=>{
   $("clrConfirm").hidden=true;
+  if(FRAMED || (S.speed||0)>0){ log("行駛中或頁面被嵌入，未清除故障碼"); render(); return; }
   if(mode==="demo"){ S.mil=false; S.dtcCount=0; dtcState={codes:[],ff:null,demo:true}; showDtc(); render(); return; }
   const r=await elm.send("04",5000); log("04 → "+(r??"逾時"));
   dtcState=null; showDtc();
